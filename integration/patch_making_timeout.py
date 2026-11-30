@@ -635,3 +635,30 @@ replace_once(
 )
 path.write_text(source, encoding="utf-8")
 print("Native session loss releases the live VPN interface")
+
+
+# Only an unexpected monitored session loss can offer a one-shot recovery.
+# The UI must explicitly opt in and remain in the foreground.
+replace_once(
+    '                lastFailure = "Making 会话已中断，请重新连接";\n',
+    '                lastFailure = "Making 会话已中断，请重新连接";\n'
+    '                CheemsBridge.offerRecovery();\n',
+)
+replace_once(
+    '    if (intent != null && ACTION_STOP_VPN.equals(intent.getAction())) {\n'
+    '      requestImmediateDisconnect();\n',
+    '    if (intent != null && ACTION_STOP_VPN.equals(intent.getAction())) {\n'
+    '      CheemsBridge.cancelRecovery();\n'
+    '      requestImmediateDisconnect();\n',
+)
+replace_once(
+    '  public void onRevoke() {\n'
+    '    log("Android VPN 权限已撤销，正在关闭节点和隧道");\n'
+    '    stopSelf();\n',
+    '  public void onRevoke() {\n'
+    '    CheemsBridge.cancelRecovery();\n'
+    '    log("Android VPN 权限已撤销，正在关闭节点和隧道");\n'
+    '    requestImmediateDisconnect();\n',
+)
+path.write_text(source, encoding="utf-8")
+print("Recovery offered only for monitored native session loss")
