@@ -190,6 +190,14 @@ public final class CheemsBridge {
     if (CoreService.tunnelEstablished) return go.mobilebridge.Mobilebridge.tunnelDownloaded();
     return 0L;
   }
-  public static String diagnostics() { return CoreService.logs(); }
+  public static String diagnostics() {
+    String logs = CoreService.logs();
+    if (!CoreService.tunnelEstablished) return logs;
+    String lastError = Hysteria2Native.tunnelLastError();
+    return "当前隧道活动连接：" + Hysteria2Native.tunnelConnections()
+        + "\n本次隧道 DNS 请求：" + Hysteria2Native.tunnelDNSQueries()
+        + "\n最近隧道错误：" + (lastError.isEmpty() ? "无记录" : lastError)
+        + "\n\n" + logs;
+  }
   public static String version() { return "Making · 0.3.2 连接修复版"; }
 }
