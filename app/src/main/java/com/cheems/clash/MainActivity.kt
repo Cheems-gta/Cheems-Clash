@@ -242,6 +242,8 @@ fun CheemsApp() {
     var diagnostics by remember { mutableStateOf("") }
     var upSpeed by remember { mutableLongStateOf(0L) }
     var downSpeed by remember { mutableLongStateOf(0L) }
+    var totalUp by remember { mutableLongStateOf(0L) }
+    var totalDown by remember { mutableLongStateOf(0L) }
     val nodeLatencies = remember(profile) { mutableStateMapOf<Int, String>() }
     var testingAllNodes by remember { mutableStateOf(false) }
     var probeJob by remember { mutableStateOf<Job?>(null) }
@@ -329,6 +331,8 @@ fun CheemsApp() {
     LaunchedEffect(Unit) {
         var previousUp = 0L
         var previousDown = 0L
+        var previousAt = 0L
+        var previousRunning = false
         while (true) {
             try {
                 // Core native calls may block; never run them on the Compose main thread.
@@ -353,10 +357,20 @@ fun CheemsApp() {
                     message = "VPN 已完全断开"
                     connectionCheck = ""
                 }
-                upSpeed = (snapshot.up - previousUp).coerceAtLeast(0L)
-                downSpeed = (snapshot.down - previousDown).coerceAtLeast(0L)
+                val now = android.os.SystemClock.elapsedRealtime()
+                val elapsed = now - previousAt
+                val validInterval = snapshot.running && previousRunning &&
+                    elapsed > 0L && snapshot.up >= previousUp && snapshot.down >= previousDown
+                upSpeed = if (validInterval) ((snapshot.up - previousUp) * 1000.0 / elapsed).toLong() else 0L
+                downSpeed = if (validInterval) ((snapshot.down - previousDown) * 1000.0 / elapsed).toLong() else 0L
+                if (snapshot.running) {
+                    totalUp = snapshot.up
+                    totalDown = snapshot.down
+                }
                 previousUp = snapshot.up
                 previousDown = snapshot.down
+                previousAt = now
+                previousRunning = snapshot.running
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -521,6 +535,8 @@ fun CheemsApp() {
                             Text("实时流量", color = Color.White, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.height(16.dp))
                             Text("↑ " + speed(upSpeed) + "    ↓ " + speed(downSpeed), color = Green, fontSize = 17.sp)
+                            Spacer(Modifier.height(6.dp))
+                            Text("本次连接累计：↑ " + speed(totalUp).removeSuffix("/s") + "    ↓ " + speed(totalDown).removeSuffix("/s"), color = Color.LightGray, fontSize = 12.sp)
                             Spacer(Modifier.height(10.dp))
                             Text(if (running) "Android VPN 隧道已启动" else "当前没有活动的 VPN 隧道",
                                 color = Color.LightGray, fontSize = 12.sp)
