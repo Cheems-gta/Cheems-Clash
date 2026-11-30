@@ -21,7 +21,7 @@ public final class CheemsBridge {
   private CheemsBridge() {}
   private static final Object recoveryLock = new Object();
   private static RecoveryRequest recoveryRequest;
-  private static boolean recoveryPending;
+  private static volatile boolean recoveryPending;
   private static long recoveryOfferedAt;
   private static final class RecoveryRequest {
     final String profile;
@@ -48,6 +48,9 @@ public final class CheemsBridge {
   }
 
   public static boolean recoveryPending() {
+    // Healthy sessions have no pending ticket: avoid acquiring the recovery lock.
+    // Ticket contents and expiry remain protected by recoveryLock.
+    if (!recoveryPending) return false;
     synchronized (recoveryLock) {
       if (recoveryPending && android.os.SystemClock.elapsedRealtime() - recoveryOfferedAt >= 30000L) {
         cancelRecovery();
