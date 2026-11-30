@@ -180,13 +180,15 @@ public final class CheemsBridge {
     if (running()) return "已连接";
     return "尚未连接";
   }
+  // Native VPN traffic bypasses ProxyCore's local HTTP/SOCKS counters.
+  // The TUN counters include forwarded TCP, UDP and DNS payloads.
   public static long up() {
-    ProxyCore c=CoreService.core;
-    return c == null ? 0 : c.uploaded();
+    if (CoreService.tunnelEstablished) return go.mobilebridge.Mobilebridge.tunnelUploaded();
+    return 0L;
   }
   public static long down() {
-    ProxyCore c=CoreService.core;
-    return c == null ? 0 : c.downloaded();
+    if (CoreService.tunnelEstablished) return go.mobilebridge.Mobilebridge.tunnelDownloaded();
+    return 0L;
   }
   public static String diagnostics() { return CoreService.logs(); }
   public static String version() { return "Making · 0.3.2 连接修复版"; }
