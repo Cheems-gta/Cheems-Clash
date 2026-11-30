@@ -217,7 +217,8 @@ private data class BridgeSnapshot(
     val busy: Boolean,
     val up: Long,
     val down: Long,
-    val fullyStopped: Boolean
+    val fullyStopped: Boolean,
+    val recoveryPending: Boolean
 )
 
 @Composable
@@ -232,6 +233,8 @@ fun CheemsApp() {
     var url by remember { mutableStateOf(prefs.getString("url", "") ?: "") }
     var domesticBypass by remember { mutableStateOf(prefs.getBoolean("automatic_routing", true)) }
     var autoRefresh by remember { mutableStateOf(prefs.getBoolean("auto_refresh", true)) }
+    var autoRecovery by remember { mutableStateOf(prefs.getBoolean("auto_recovery", false)) }
+    var recoveryPending by remember { mutableStateOf(false) }
     var refreshMinutes by remember { mutableStateOf(prefs.getInt("refresh_minutes", 60).toString()) }
     var usage by remember { mutableStateOf(prefs.getString("usage", null)) }
     var importing by remember { mutableStateOf(false) }
@@ -333,18 +336,21 @@ fun CheemsApp() {
         var previousDown = 0L
         var previousAt = 0L
         var previousRunning = false
+        var recoveryReadyAt = 0L
         while (true) {
             try {
                 // Core native calls may block; never run them on the Compose main thread.
                 val shouldCheckStopped = disconnectRequested
                 val snapshot = withContext(Dispatchers.IO) {
+                    val pending = CheemsBridge.recoveryPending()
                     BridgeSnapshot(
                         CheemsBridge.status(),
                         CheemsBridge.running(),
                         CheemsBridge.connecting(),
                         CheemsBridge.up(),
                         CheemsBridge.down(),
-                        shouldCheckStopped && CheemsBridge.fullyStopped()
+                        (shouldCheckStopped || pending) && CheemsBridge.fullyStopped(),
+                        pending
                     )
                 }
                 status = snapshot.status
@@ -371,6 +377,30 @@ fun CheemsApp() {
                 previousDown = snapshot.down
                 previousAt = now
                 previousRunning = snapshot.running
+                recoveryPending = snapshot.recoveryPending
+                if (!snapshot.recoveryPending) {
+                    recoveryReadyAt = 0L
+                } else if (!autoRecovery || disconnectRequested || (context as? Activity)?.hasWindowFocus() != true) {
+                    CheemsBridge.cancelRecovery()
+                    recoveryPending = false
+                    recoveryReadyAt = 0L
+                } else if (snapshot.fullyStopped && !snapshot.running && !snapshot.busy) {
+                    if (recoveryReadyAt == 0L) recoveryReadyAt = now
+                    if (now - recoveryReadyAt >= 3000L && !importing && !testingAllNodes && !directChecking && !checkingConnection) {
+                        recoveryReadyAt = 0L
+                        recoveryPending = false
+                        try {
+                            if (CheemsBridge.recoverOnce(context)) {
+                                busy = true
+                                message = "Making 会话中断，正在尝试一次恢复连接"
+                            }
+                        } catch (e: Exception) {
+                            message = "自动恢复未成功，请手动连接"
+                        }
+                    }
+                } else {
+                    recoveryReadyAt = 0L
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -446,8 +476,22 @@ fun CheemsApp() {
                                 })
                             }
                             Text("按域名及目标 IP 分流：国内直连，其余走 Making。断开后可切换。", color = Color.LightGray, fontSize = 12.sp)
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text("故障自动恢复（实验）", modifier = Modifier.weight(1f), color = Color.LightGray)
+                                Switch(checked = autoRecovery, enabled = !running && !busy && !disconnectRequested && !CheemsBridge.serviceAlive(), onCheckedChange = {
+                                    autoRecovery = it
+                                    prefs.edit().putBoolean("auto_recovery", it).apply()
+                                    if (!it) { CheemsBridge.cancelRecovery(); recoveryPending = false }
+                                })
+                            }
+                            Text("仅在应用前台尝试一次。断开期间 VPN 不保护流量；不适合要求始终受 VPN 保护的场景。", color = Color.LightGray, fontSize = 12.sp)
+                            if (recoveryPending) {
+                                TextButton(onClick = { CheemsBridge.cancelRecovery(); recoveryPending = false }) { Text("取消自动恢复") }
+                            }
                             Spacer(Modifier.height(20.dp))
                             Button(onClick = {
+                                CheemsBridge.cancelRecovery()
+                                recoveryPending = false
                                 if (running || busy || CheemsBridge.serviceAlive()) {
                                     // Always acknowledge the tap before any binder/service operation.
                                     disconnectRequested = true
