@@ -22,6 +22,7 @@ public final class CheemsBridge {
   private static final Object recoveryLock = new Object();
   private static RecoveryRequest recoveryRequest;
   private static boolean recoveryPending;
+  private static long recoveryOfferedAt;
   private static final class RecoveryRequest {
     final String profile;
     final int index;
@@ -34,25 +35,32 @@ public final class CheemsBridge {
   static void offerRecovery() {
     synchronized (recoveryLock) {
       recoveryPending = recoveryRequest != null;
+      recoveryOfferedAt = android.os.SystemClock.elapsedRealtime();
     }
   }
 
   public static void cancelRecovery() {
     synchronized (recoveryLock) {
       recoveryPending = false;
+      recoveryOfferedAt = 0L;
       recoveryRequest = null;
     }
   }
 
   public static boolean recoveryPending() {
-    synchronized (recoveryLock) { return recoveryPending; }
+    synchronized (recoveryLock) {
+      if (recoveryPending && android.os.SystemClock.elapsedRealtime() - recoveryOfferedAt >= 30000L) {
+        cancelRecovery();
+      }
+      return recoveryPending;
+    }
   }
 
   // Called only by the foreground UI, after the old VPN has fully stopped.
   // Consume the single attempt before starting so another failure cannot loop.
   public static boolean recoverOnce(Context context) throws Exception {
     synchronized (recoveryLock) {
-      if (!recoveryPending || recoveryRequest == null) return false;
+      if (!recoveryPending() || recoveryRequest == null) return false;
       RecoveryRequest request = recoveryRequest;
       cancelRecovery();
       if (!context.getSharedPreferences("profile", 0).getBoolean("auto_recovery", false)
