@@ -19,6 +19,50 @@ import win.cheems.core.net.Subscription;
 /** Public entry point for Cheems Clash's Compose UI; delegates to standalone Cheems Core. */
 public final class CheemsBridge {
   private CheemsBridge() {}
+  private static final Object recoveryLock = new Object();
+  private static RecoveryRequest recoveryRequest;
+  private static boolean recoveryPending;
+  private static final class RecoveryRequest {
+    final String profile;
+    final int index;
+    RecoveryRequest(String profile, int index) {
+      this.profile = profile;
+      this.index = index;
+    }
+  }
+
+  static void offerRecovery() {
+    synchronized (recoveryLock) {
+      recoveryPending = recoveryRequest != null;
+    }
+  }
+
+  public static void cancelRecovery() {
+    synchronized (recoveryLock) {
+      recoveryPending = false;
+      recoveryRequest = null;
+    }
+  }
+
+  public static boolean recoveryPending() {
+    synchronized (recoveryLock) { return recoveryPending; }
+  }
+
+  // Called only by the foreground UI, after the old VPN has fully stopped.
+  // Consume the single attempt before starting so another failure cannot loop.
+  public static boolean recoverOnce(Context context) throws Exception {
+    synchronized (recoveryLock) {
+      if (!recoveryPending || recoveryRequest == null) return false;
+      RecoveryRequest request = recoveryRequest;
+      cancelRecovery();
+      if (!context.getSharedPreferences("profile", 0).getBoolean("auto_recovery", false)
+          || android.net.VpnService.prepare(context) != null
+          || CoreService.serviceAlive || CoreService.stopping
+          || CoreService.nativeShutdownInProgress || CoreService.tunnelEstablished) return false;
+      connectInternal(context, request.profile, request.index);
+      return true;
+    }
+  }
 
   private static boolean supportedInVPN(Node n) {
     return n.supported() && java.util.Arrays.asList("hysteria2", "anytls", "vless", "vmess", "ss2022", "tuic", "socks5").contains(n.type);
@@ -41,6 +85,16 @@ public final class CheemsBridge {
   }
 
   public static void connect(Context context, String profile, int index) throws Exception {
+    synchronized (recoveryLock) {
+      cancelRecovery();
+      connectInternal(context, profile, index);
+      if (context.getSharedPreferences("profile", 0).getBoolean("auto_recovery", false)) {
+        recoveryRequest = new RecoveryRequest(profile, index);
+      }
+    }
+  }
+
+  private static void connectInternal(Context context, String profile, int index) throws Exception {
     if (CoreService.serviceAlive || CoreService.connecting || CoreService.tunnelEstablished || CoreService.stopping || CoreService.nativeShutdownInProgress || Hysteria2Native.isRunning())
       throw new IllegalStateException("当前已有 VPN 连接或正在连接，请先断开");
     List<Node> nodes = Subscription.parse(profile);
@@ -57,6 +111,7 @@ public final class CheemsBridge {
   }
 
   public static void disconnect(Context context) {
+    cancelRecovery();
     // A system-bound VpnService can outlive stopService(). Contact the active
     // instance so Android's VPN FD is closed even if onDestroy() is delayed.
     CoreService.stopping = true;
