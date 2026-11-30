@@ -51,6 +51,8 @@ func domainRoute(name string) domainPolicy {
 	return byAddress
 }
 
+const maxRouteCacheEntries = 8192
+
 type routeEntry struct {
 	route  domainPolicy
 	expiry time.Time
@@ -114,6 +116,7 @@ func (r *autoRouter) remember(query, response []byte) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := time.Now()
+	swept := false
 	for _, a := range m.Answers {
 		if !names[strings.ToLower(a.Header.Name.String())] || a.Header.TTL == 0 {
 			continue
@@ -130,13 +133,19 @@ func (r *autoRouter) remember(query, response []byte) {
 		if old := r.cache[ip]; old.route == proxyRoute && now.Before(old.expiry) && policy == directRoute {
 			continue
 		}
-		if len(r.cache) >= 8192 {
-			for k, v := range r.cache {
-				if !now.Before(v.expiry) {
-					delete(r.cache, k)
+		// Refresh an existing entry even when the cache is at capacity.
+		// Only sweep expired entries once per DNS response, and only if
+		// inserting a new address actually requires space.
+		if _, exists := r.cache[ip]; !exists && len(r.cache) >= maxRouteCacheEntries {
+			if !swept {
+				for k, v := range r.cache {
+					if !now.Before(v.expiry) {
+						delete(r.cache, k)
+					}
 				}
+				swept = true
 			}
-			if len(r.cache) >= 8192 {
+			if len(r.cache) >= maxRouteCacheEntries {
 				continue
 			}
 		}
