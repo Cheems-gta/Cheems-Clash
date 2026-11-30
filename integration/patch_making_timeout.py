@@ -612,3 +612,26 @@ func ProbeAnyTLSWithNetwork(host string, port int, sni string,
 """
 bridge_path.write_text(go, encoding="utf-8")
 print("AnyTLS authenticated stream latency probe added")
+
+
+# A dead native session must release the live Android VPN descriptor even
+# when Android still holds a VpnService binding. Recheck ownership on the
+# main thread so a delayed monitor callback cannot stop a newer session.
+replace_once(
+    '            if (!Hysteria2Native.isRunning()) {\n'
+    '              log("原生节点连接已中断，正在关闭失效代理");\n'
+    '              stopSelf();\n'
+    '              return;\n'
+    '            }\n',
+    '            if (!Hysteria2Native.isRunning()) {\n'
+    '              new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {\n'
+    '                if (destroyed || stopping || activeInstance != this || core != ownedCore) return;\n'
+    '                lastFailure = "Making 会话已中断，请重新连接";\n'
+    '                log("原生节点连接已中断，释放失效 VPN 接口");\n'
+    '                requestImmediateDisconnect();\n'
+    '              });\n'
+    '              return;\n'
+    '            }\n',
+)
+path.write_text(source, encoding="utf-8")
+print("Native session loss releases the live VPN interface")
