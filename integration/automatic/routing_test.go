@@ -89,3 +89,49 @@ func TestAutomaticDirectUDP(t *testing.T) {
 		t.Fatalf("direct reply: %v", err)
 	}
 }
+
+func TestRouteCacheRefreshAtCapacity(t *testing.T) {
+	r := &autoRouter{cache: make(map[netip.Addr]routeEntry)}
+	now := time.Now()
+	for i := 0; i < maxRouteCacheEntries; i++ {
+		ip := netip.AddrFrom4([4]byte{10, 0, byte(i >> 8), byte(i)})
+		r.cache[ip] = routeEntry{directRoute, now.Add(time.Minute)}
+	}
+	existing := netip.AddrFrom4([4]byte{10, 0, 0, 0})
+	r.cache[existing] = routeEntry{directRoute, now.Add(time.Second)}
+	fresh := netip.AddrFrom4([4]byte{192, 0, 2, 10})
+	name := dnsmessage.MustNewName("example.cn.")
+	q := dnsmessage.Message{Questions: []dnsmessage.Question{{Name: name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}}}
+	query, err := q.Pack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.Response = true
+	for _, ip := range []netip.Addr{fresh, existing} {
+		q.Answers = append(q.Answers, dnsmessage.Resource{
+			Header: dnsmessage.ResourceHeader{Name: name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 60},
+			Body:   &dnsmessage.AResource{A: ip.As4()},
+		})
+	}
+	answer, err := q.Pack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.remember(query, answer)
+	if got := r.cache[existing].expiry; !got.After(now.Add(30 * time.Second)) {
+		t.Fatalf("existing entry was not refreshed at capacity: %v", got)
+	}
+	if _, ok := r.cache[fresh]; ok || len(r.cache) != maxRouteCacheEntries {
+		t.Fatal("cache exceeded its capacity")
+	}
+
+	expired := netip.AddrFrom4([4]byte{10, 0, 0, 1})
+	r.cache[expired] = routeEntry{directRoute, now.Add(-time.Minute)}
+	r.remember(query, answer)
+	if _, ok := r.cache[fresh]; !ok || len(r.cache) != maxRouteCacheEntries {
+		t.Fatal("expired cache entry did not free capacity")
+	}
+	if _, ok := r.cache[expired]; ok {
+		t.Fatal("expired entry was not removed")
+	}
+}
