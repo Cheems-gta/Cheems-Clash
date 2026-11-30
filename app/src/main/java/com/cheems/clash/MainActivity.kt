@@ -341,11 +341,14 @@ fun CheemsApp() {
             try {
                 // Core native calls may block; never run them on the Compose main thread.
                 val shouldCheckStopped = disconnectRequested
+                val recoveryEnabled = autoRecovery && !shouldCheckStopped
                 val snapshot = withContext(Dispatchers.IO) {
-                    val pending = CheemsBridge.recoveryPending()
+                    val connected = CheemsBridge.running()
+                    // Recovery is not part of healthy-session traffic polling.
+                    val pending = recoveryEnabled && !connected && CheemsBridge.recoveryPending()
                     BridgeSnapshot(
                         CheemsBridge.status(),
-                        CheemsBridge.running(),
+                        connected,
                         CheemsBridge.connecting(),
                         CheemsBridge.up(),
                         CheemsBridge.down(),
