@@ -78,8 +78,21 @@ jobs:
           $hash = (Get-FileHash -Algorithm SHA256 ./doreena-making.exe).Hash.ToLower()
           "$hash  doreena-making.exe" | Set-Content -Encoding utf8 SHA256SUMS.txt
 
-      - name: Publish Windows binary if smoke test passed
+      - name: Run Go unit tests and vet
+        id: tests
         if: steps.smoke.outcome == 'success'
+        continue-on-error: true
+        working-directory: making-src/native/quic
+        run: |
+          # mobilebridge is Android-only and uses Unix file descriptors.
+          # Test the shared transport package and Windows entrypoint on Windows.
+          go test . ./cmd/doreena-making -count=1 -timeout=120s *>&1 | Tee-Object -FilePath "$env:GITHUB_WORKSPACE/go-tests.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go vet . ./cmd/doreena-making *>&1 | Tee-Object -FilePath "$env:GITHUB_WORKSPACE/go-vet.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Publish Windows binary after Windows tests pass
+        if: steps.smoke.outcome == 'success' && steps.tests.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: Making-Windows-x64-core
@@ -88,17 +101,6 @@ jobs:
             BUILD-INFO.txt
             SHA256SUMS.txt
           if-no-files-found: error
-
-      - name: Run Go unit tests and vet
-        id: tests
-        if: steps.smoke.outcome == 'success'
-        continue-on-error: true
-        working-directory: making-src/native/quic
-        run: |
-          go test ./... -count=1 -timeout=120s *>&1 | Tee-Object -FilePath "$env:GITHUB_WORKSPACE/go-tests.log"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          go vet ./... *>&1 | Tee-Object -FilePath "$env:GITHUB_WORKSPACE/go-vet.log"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload build diagnostics, even on failure
         if: always()
