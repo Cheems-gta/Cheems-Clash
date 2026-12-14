@@ -64,6 +64,8 @@ jobs:
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Cheems Clash Preview,O=Cheems,C=US"
           fi
+      - name: Test update manifest generator
+        run: python3 -m unittest discover -s scripts -p test_doreena_release.py
       - name: Fetch pinned Cheems Core implementation (no Mihomo)
         run: |
           git clone --filter=blob:none --no-checkout https://github.com/Cheems-gta/Cheems-Core.git core-upstream
@@ -210,6 +212,9 @@ jobs:
             --notes "Cheems Core / Making disconnect UI responsiveness and TUN release fixes. CI compile, native tests and APK signing checks completed. Physical Android disconnect and reconnect behavior has not been independently verified. The compatibility mode can bypass TLS certificate verification; only connect to trusted servers."
 
   publish_verified:
+    permissions:
+      contents: write
+      actions: read
     if: github.ref == 'refs/heads/feature/doreena-in-app-update' && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish_verified'
     runs-on: ubuntu-latest
     concurrency:
