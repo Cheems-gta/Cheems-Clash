@@ -3,12 +3,27 @@ on:
   push:
     branches: [core-integration, main, doreena-stable-icon-only, 'fix/making-timeout-crash', 'fix/making-connect-disconnect', 'fix/making-disconnect-release-tun', 'fix/anytls-preflight-state', 'fix/domestic-app-routing', 'fix/automatic-routing', 'stable/rebuild-20261130', 'feature/doreena-in-app-update']
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Preview, signed candidate, or publish a device-tested candidate
+        type: choice
+        options: [preview, signed_candidate, publish_verified]
+        default: preview
+      candidate_run_id:
+        description: Successful signed candidate run ID (publish only)
+        type: string
+        required: false
+      device_verified:
+        description: Confirm real device upgrade, connectivity and configuration retention
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 jobs:
   android:
+    if: github.event_name != 'workflow_dispatch' || inputs.mode != 'publish_verified'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -127,6 +142,38 @@ jobs:
           name: Cheems-Clash-Cheems-Core-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Build signed release candidate
+        if: github.ref == 'refs/heads/feature/doreena-in-app-update' && github.event_name == 'workflow_dispatch' && inputs.mode == 'signed_candidate'
+        env:
+          KEYSTORE_B64: ${{ secrets.DOREENA_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.DOREENA_KEYSTORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.DOREENA_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.DOREENA_KEY_ALIAS }}
+          EXPECTED_SIGNER: ${{ vars.DOREENA_SIGNER_SHA256 }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_B64" && test -n "$KS_PASS" && test -n "$KEY_PASS" && test -n "$KEY_ALIAS"
+          [[ "$EXPECTED_SIGNER" =~ ^[a-fA-F0-9]{64}$ ]] || { echo 'Configure DOREENA_SIGNER_SHA256 first'; exit 1; }
+          umask 077
+          ks="$(mktemp)"
+          trap 'rm -f "$ks"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$ks"
+          gradle :app:assembleRelease --stacktrace --no-daemon
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          mkdir -p signed
+          "$tools/zipalign" -f -P 16 4 app/build/outputs/apk/release/app-release-unsigned.apk signed/aligned.apk
+          "$tools/apksigner" sign --ks "$ks" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KS_PASS --key-pass env:KEY_PASS --out signed/Doreena.apk signed/aligned.apk
+          rm signed/aligned.apk
+          python3 scripts/doreena_release.py "$tools" signed/Doreena.apk "$EXPECTED_SIGNER" signed/update.json
+      - name: Upload signed candidate for device testing
+        if: github.ref == 'refs/heads/feature/doreena-in-app-update' && github.event_name == 'workflow_dispatch' && inputs.mode == 'signed_candidate'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Doreena-signed-candidate
+          path: signed/
+          if-no-files-found: error
+
       - name: Publish separately tagged Cheems Core preview release
         if: github.ref == 'refs/heads/core-integration' || github.ref == 'refs/heads/doreena-stable-icon-only'
         env:
@@ -161,3 +208,49 @@ jobs:
             --target "$GITHUB_SHA" --prerelease \
             --title "Cheems Clash Making disconnect fix preview (${GITHUB_SHA:0:8})" \
             --notes "Cheems Core / Making disconnect UI responsiveness and TUN release fixes. CI compile, native tests and APK signing checks completed. Physical Android disconnect and reconnect behavior has not been independently verified. The compatibility mode can bypass TLS certificate verification; only connect to trusted servers."
+
+  publish_verified:
+    if: github.ref == 'refs/heads/feature/doreena-in-app-update' && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish_verified'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: doreena-stable-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - name: Publish exact verified candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN: ${{ inputs.candidate_run_id }}
+          DEVICE_VERIFIED: ${{ inputs.device_verified }}
+          EXPECTED_SIGNER: ${{ vars.DOREENA_SIGNER_SHA256 }}
+        run: |
+          set -euo pipefail
+          test "$DEVICE_VERIFIED" = true
+          [[ "$CANDIDATE_RUN" =~ ^[0-9]+$ ]]
+          [[ "$EXPECTED_SIGNER" =~ ^[a-fA-F0-9]{64}$ ]]
+          sdkmanager "build-tools;35.0.0"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN" > run.json
+          jq -e --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '.conclusion == "success" and .event == "workflow_dispatch" and .path == ".github/workflows/android.yml" and .head_branch == "feature/doreena-in-app-update" and .head_sha == $sha and .head_repository.full_name == $repo' run.json >/dev/null
+          gh run download "$CANDIDATE_RUN" -n Doreena-signed-candidate -D verified
+          python3 scripts/doreena_release.py "$ANDROID_HOME/build-tools/35.0.0" verified/Doreena.apk "$EXPECTED_SIGNER" verified/recomputed.json
+          cmp verified/update.json verified/recomputed.json
+          tag=doreena-stable
+          if gh release view "$tag" --json isDraft,isPrerelease > existing-release.json; then
+            jq -e '.isDraft == false and .isPrerelease == false' existing-release.json >/dev/null
+            gh release download "$tag" -p update.json -D previous
+            python3 scripts/doreena_release.py --compare previous/update.json verified/update.json
+            gh release upload "$tag" verified/Doreena.apk --clobber
+            gh release upload "$tag" verified/update.json --clobber
+          else
+            # A transient API error cannot overwrite an existing release.
+            gh release create "$tag" verified/Doreena.apk verified/update.json --target "$GITHUB_SHA" --draft --title "Doreena stable updates" --notes "Device-tested, signature-verified Android update channel."
+            gh release edit "$tag" --draft=false
+          fi
+          mkdir -p published
+          gh release download "$tag" -p update.json -p Doreena.apk -D published
+          cmp verified/update.json published/update.json
+          cmp verified/Doreena.apk published/Doreena.apk

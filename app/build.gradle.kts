@@ -10,8 +10,8 @@ android {
         applicationId = "com.cheems.clash"
         minSdk = 28
         targetSdk = 35
-        versionCode = 17
-        versionName = "0.3.7-performance-preview"
+        versionCode = 18
+        versionName = "0.3.8"
     }
     buildTypes { getByName("release") { isMinifyEnabled = false } }
     compileOptions {
