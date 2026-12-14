@@ -688,6 +688,8 @@ fun CheemsApp() {
                             color = Color.White, fontSize = 13.sp)
                         Spacer(Modifier.height(14.dp))
                         Spacer(Modifier.height(14.dp))
+                        DoreenaUpdateSection()
+                        Spacer(Modifier.height(14.dp))
                         Text("国内直连检测", color = Green, fontWeight = FontWeight.Bold)
                         Text("手动检测百度与哔哩哔哩网页 DNS/HTTPS 响应；请在同一网络下分别断开和连接 VPN 后检测。结果不是应用内部延迟。", color = Color.LightGray, fontSize = 12.sp)
                         OutlinedButton(onClick = {

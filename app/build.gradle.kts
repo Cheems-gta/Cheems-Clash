@@ -10,8 +10,8 @@ android {
         applicationId = "com.cheems.clash"
         minSdk = 28
         targetSdk = 35
-        versionCode = 15
-        versionName = "0.3.5-doreena-restored"
+        versionCode = 16
+        versionName = "0.3.6-update-preview"
     }
     buildTypes { getByName("release") { isMinifyEnabled = false } }
     compileOptions {
@@ -22,6 +22,7 @@ android {
     buildFeatures { compose = true }
 }
 dependencies {
+    implementation("androidx.core:core:1.15.0")
     implementation("com.google.protobuf:protobuf-javalite:4.29.3")
     implementation(files("libs/cheems-quic.aar"))
     implementation("org.yaml:snakeyaml:2.3")
