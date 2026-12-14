@@ -64,12 +64,12 @@ jobs:
           python3 integration/patch_stream_relay.py
           git -C core-upstream apply ../integration/automatic/tunnel.patch
           cp integration/automatic/{routing.go,routing_test.go,cn-prefixes.txt} core-upstream/native/quic/mobilebridge/
-          # Apply only the reviewed Making diagnostics and fixed-address changes.
+          # Apply only the reviewed Making diagnostics, fixed-address and TCP buffer changes.
           git clone --filter=blob:none --no-checkout https://github.com/Cheems-gta/Making.git making-review
-          git -C making-review fetch --depth 1 origin 1ac3a043c78075241052721e4cb9e236a026cdf7
-          git -C making-review checkout --detach 1ac3a043c78075241052721e4cb9e236a026cdf7
-          test "$(git -C making-review rev-parse HEAD)" = "1ac3a043c78075241052721e4cb9e236a026cdf7"
-          cp making-review/native/quic/mobilebridge/{vpn_tunnel.go,vpn_address_benchmark_test.go,tunnel_diagnostics.go,tunnel_diagnostics_test.go} core-upstream/native/quic/mobilebridge/
+          git -C making-review fetch --depth 1 origin 2c802c82e8776200b4979b1e4175d8f087012607
+          git -C making-review checkout --detach 2c802c82e8776200b4979b1e4175d8f087012607
+          test "$(git -C making-review rev-parse HEAD)" = "2c802c82e8776200b4979b1e4175d8f087012607"
+          cp making-review/native/quic/mobilebridge/{vpn_tunnel.go,vpn_address_benchmark_test.go,tunnel_diagnostics.go,tunnel_diagnostics_test.go,relay_buffers.go,relay_buffers_test.go,vpn_relay_test.go} core-upstream/native/quic/mobilebridge/
           mkdir -p app/src/main/assets/licenses
           cp integration/automatic/LICENSE app/src/main/assets/licenses/China-operator-IP.txt
           sed -i 's/new Intent(this, MainActivity.class)/new Intent(this, com.cheems.clash.MainActivity.class)/g' app/src/main/java/win/cheems/core/CoreService.java
